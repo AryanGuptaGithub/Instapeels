@@ -324,4 +324,5 @@ For major features or architectural updates, please open a proposal issue first.
 
 ---
 
-**Crafted with ❤️ by [Varun Singh](https://github.com/VarunSingh19).**
+**Crafted with ❤️ by [Varun Singh](https://github.com/VarunSingh19).**#   I n s t a p e e l s  
+ 
