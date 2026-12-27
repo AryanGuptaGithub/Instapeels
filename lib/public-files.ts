@@ -114,3 +114,52 @@ export async function servePublicFile(file: string | null): Promise<NextResponse
   const body = await fs.readFile(file)
   return new NextResponse(body, { status: 200, headers })
 }
+
+/** Folders the image manager lists and may delete from (same as /api/admin/images/scan). */
+export const DELETABLE_IMAGE_FOLDERS = ["arrivals", "blogs", "carousel", "shop-by-concern", "uploads"]
+const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".jfif", ".png", ".gif", ".webp", ".avif", ".svg"])
+
+function isSafeSegment(segment: string): boolean {
+  return segment !== "" && !segment.startsWith(".") && !/[/\\\0:]/.test(segment) && segment.length <= 255
+}
+
+export type ImagePathCheck =
+  | { ok: true; file: string; normalized: string }
+  | { ok: false; reason: "invalid" | "not_found" }
+
+/**
+ * For deleting: an image path as the database stores it ("/uploads/a b.jpg",
+ * not URL-encoded) to the file it names. The first segment must be one of
+ * `folders`, the file must be an image, a regular file and not a symlink, and
+ * its real location must be inside that folder.
+ */
+export async function resolveImageForDelete(imagePath: unknown, folders = DELETABLE_IMAGE_FOLDERS): Promise<ImagePathCheck> {
+  if (typeof imagePath !== "string" || !imagePath.startsWith("/") || imagePath.length > 1024) {
+    return { ok: false, reason: "invalid" }
+  }
+  const segments = imagePath.slice(1).split("/")
+  const [folder, ...rest] = segments
+  if (!folders.includes(folder) || rest.length === 0 || !rest.every(isSafeSegment)) {
+    return { ok: false, reason: "invalid" }
+  }
+  if (!IMAGE_EXTENSIONS.has(path.extname(rest[rest.length - 1]).toLowerCase())) {
+    return { ok: false, reason: "invalid" }
+  }
+
+  const folderDir = path.resolve(publicRoot(), folder)
+  const candidate = path.resolve(folderDir, ...rest)
+  if (!isInside(folderDir, candidate)) return { ok: false, reason: "invalid" }
+
+  try {
+    const stat = await fs.lstat(candidate)
+    if (stat.isSymbolicLink()) return { ok: false, reason: "invalid" }
+    if (!stat.isFile()) return { ok: false, reason: "not_found" }
+    // No symlinked folder on the way may lead out of the image folder
+    const realFolder = await fs.realpath(folderDir)
+    const realParent = await fs.realpath(path.dirname(candidate))
+    if (realParent !== realFolder && !isInside(realFolder, realParent)) return { ok: false, reason: "invalid" }
+  } catch {
+    return { ok: false, reason: "not_found" }
+  }
+  return { ok: true, file: candidate, normalized: `/${segments.join("/")}` }
+}

@@ -26,6 +26,10 @@ beforeAll(async () => {
   writeFileSync(path.join(dir, "public/companylogo.jpg"), "ROOT")
   writeFileSync(path.join(dir, "public/icon.svg"), "<svg/>")
   symlinkSync(path.join(dir, "secret.jpg"), path.join(dir, "public/uploads/link.jpg"))
+  // A folder inside public/ that is a link to a folder outside it
+  mkdirSync(path.join(dir, "outside"), { recursive: true })
+  writeFileSync(path.join(dir, "outside/secret.jpg"), "outside public")
+  symlinkSync(path.join(dir, "outside"), path.join(dir, "public/uploads/linkdir"))
   vi.spyOn(process, "cwd").mockReturnValue(dir)
 
   routes.catchAll = (await import("@/app/api/[...path]/route")).GET
@@ -58,7 +62,13 @@ const traversals = [
   "uploads/link.jpg", // symlink pointing outside public
   "..%00.jpg",
   "%2fetc%2fpasswd",
+  "../package.json", // literal, in case a proxy passes it through
+  "uploads/../../package.json",
+  "uploads/linkdir/secret.jpg", // symlinked folder pointing outside public
 ]
+
+// An absolute path to a real image outside public/, as one encoded segment
+const absolute = () => encodeURIComponent(path.join(dir, "secret.jpg"))
 
 describe.each(["catchAll", "serveUpload"])("%s", (route) => {
   test.each(traversals)("refuses %s", async (p) => {
@@ -76,6 +86,12 @@ describe.each(["catchAll", "serveUpload"])("%s", (route) => {
     expect(await get(route, "uploads/nested/deep.png")).toMatchObject({ status: 200, body: "IMG2" })
   })
 
+  test("refuses an absolute path to a real file outside public", async () => {
+    const res = await get(route, absolute())
+    expect(res.status).toBe(404)
+    expect(res.body).toBe("")
+  })
+
   test("serves only image, font and text types", async () => {
     expect((await get(route, "notes.json")).status).toBe(404)
   })
@@ -90,6 +106,8 @@ describe("serveFiles (/api/serve-files/<folder>/<file>)", () => {
     "../secret.jpg",
     "uploads/../../secret.jpg",
     "uploads/link.jpg",
+    "uploads/linkdir/secret.jpg",
+    "uploads/..%5c..%5csecret.jpg",
     "uploads",
     ".%2e/secret.jpg",
   ])("refuses %s", async (p) => {
