@@ -1,43 +1,60 @@
 import { NextRequest, NextResponse } from "next/server"
-import { getServerSession } from "next-auth"
-import { authOptions } from "@/app/api/auth/[...nextauth]/route"
+import crypto from "crypto"
 import fs from "fs/promises"
 import path from "path"
+import { requireAdmin } from "@/lib/require-admin"
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES, UPLOAD_FOLDERS, detectImageType } from "@/lib/image-upload"
+
+const fail = (error: string, status = 400) => NextResponse.json({ error }, { status })
 
 export async function POST(request: NextRequest) {
   try {
-    const session = await getServerSession(authOptions)
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin()
+    if (!admin.ok) return admin.response
 
-    if (!session?.user || session.user.role !== "admin") {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    // Refuse an oversized body before reading it
+    const declared = Number(request.headers.get("content-length") || 0)
+    if (declared > MAX_UPLOAD_FILES * MAX_UPLOAD_BYTES + 1024 * 1024) {
+      return fail("The upload is too large.", 413)
     }
 
-    const formData = await request.formData()
-    const files = formData.getAll("files") as File[]
-    const folder = (formData.get("folder") as string) || "uploads"
+    const formData = await request.formData().catch(() => null)
+    if (!formData) return fail("Invalid upload")
 
-    if (!files || files.length === 0) {
-      return NextResponse.json({ error: "No files provided" }, { status: 400 })
+    const folder = formData.get("folder") ?? "uploads"
+    if (typeof folder !== "string" || !UPLOAD_FOLDERS.includes(folder)) {
+      return fail("Invalid upload folder")
     }
+
+    const files = formData.getAll("files").filter((f): f is File => typeof f === "object" && f !== null && "arrayBuffer" in f)
+    if (files.length === 0) return fail("No files provided")
+    if (files.length > MAX_UPLOAD_FILES) return fail(`Upload at most ${MAX_UPLOAD_FILES} images at a time.`)
+
+    // Check every file before writing any
+    const checked: { buffer: Buffer; ext: string }[] = []
+    for (const file of files) {
+      if (file.size > MAX_UPLOAD_BYTES) return fail("Each image must be less than 5MB", 413)
+      const buffer = Buffer.from(await file.arrayBuffer())
+      if (buffer.length > MAX_UPLOAD_BYTES) return fail("Each image must be less than 5MB", 413)
+      const ext = detectImageType(buffer)
+      if (!ext) return fail("Only JPG, PNG, WebP, GIF or AVIF images can be uploaded.")
+      checked.push({ buffer, ext })
+    }
+
+    const publicDir = path.join(process.cwd(), "public")
+    const uploadsDir = path.join(publicDir, folder)
+    await fs.mkdir(uploadsDir, { recursive: true })
+    // The folder itself must not be a link to somewhere else
+    const realPublic = await fs.realpath(publicDir)
+    const realDir = await fs.realpath(uploadsDir)
+    if (path.dirname(realDir) !== realPublic) return fail("Invalid upload folder")
 
     const uploadedUrls: string[] = []
-
-    for (const file of files) {
-      if (!file) continue
-
-      const bytes = await file.arrayBuffer()
-      const buffer = Buffer.from(bytes)
-
-      const timestamp = Date.now()
-      const random = Math.random().toString(36).substring(7)
-      const filename = `${timestamp}-${random}-${file.name.replace(/\s+/g, '-')}`;
-
-      const uploadsDir = path.join(process.cwd(), `public/${folder}`)
-      await fs.mkdir(uploadsDir, { recursive: true })
-
-      const filepath = path.join(uploadsDir, filename)
-      await fs.writeFile(filepath, buffer)
-
+    for (const { buffer, ext } of checked) {
+      // Names are made here; nothing from the uploaded file name is used
+      const filename = `${Date.now()}-${crypto.randomBytes(8).toString("hex")}.${ext}`
+      await fs.writeFile(path.join(realDir, filename), buffer, { flag: "wx" })
       uploadedUrls.push(`/${folder}/${filename}`)
     }
 

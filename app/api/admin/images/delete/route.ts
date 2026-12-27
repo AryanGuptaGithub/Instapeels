@@ -1,16 +1,20 @@
 import { NextRequest, NextResponse } from "next/server"
-import fs from "fs"
-import path from "path"
+import { promises as fs } from "fs"
 import { connectDB } from "@/lib/db"
 import { Product } from "@/lib/models/product"
 import { Blog } from "@/lib/models/blog"
 import { Company } from "@/lib/models/company"
-
-const PUBLIC_DIR = path.join(process.cwd(), "public")
+import { requireAdmin } from "@/lib/require-admin"
+import { resolveImageForDelete } from "@/lib/public-files"
 
 export async function DELETE(request: NextRequest) {
   try {
-    const { path: imagePath } = await request.json()
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin()
+    if (!admin.ok) return admin.response
+
+    const body = await request.json().catch(() => null)
+    const imagePath = body?.path
 
     if (!imagePath) {
       return NextResponse.json(
@@ -19,49 +23,41 @@ export async function DELETE(request: NextRequest) {
       )
     }
 
-    // Validate path - must start with / and be in allowed folders
-    if (!imagePath.startsWith("/")) {
-      return NextResponse.json(
-        { success: false, error: "Invalid image path" },
-        { status: 400 }
-      )
+    // Only image files in the image folders, and the final path must stay
+    // inside that folder (lib/public-files.ts)
+    const check = await resolveImageForDelete(imagePath)
+    if (!check.ok) {
+      return check.reason === "not_found"
+        ? NextResponse.json({ success: false, error: "Image file not found" }, { status: 404 })
+        : NextResponse.json({ success: false, error: "Invalid image path" }, { status: 400 })
     }
+    const normalizedPath = check.normalized
 
     // Check if image is still being used
     await connectDB()
 
-    const fullImagePath = `${PUBLIC_DIR}${imagePath}`
-
-    // Verify file exists
-    if (!fs.existsSync(fullImagePath)) {
-      return NextResponse.json(
-        { success: false, error: "Image file not found" },
-        { status: 404 }
-      )
-    }
-
     // Check if image is used in products
-    const productUsage = await Product.find({
+    const productUsage = await Product.countDocuments({
       $or: [
-        { image: imagePath },
-        { images: imagePath },
-        { "results.image": imagePath }
+        { image: normalizedPath },
+        { images: normalizedPath },
+        { "results.image": normalizedPath }
       ]
-    }).countDocuments()
+    })
 
     // Check if image is used in blogs
-    const blogUsage = await Blog.find({ image: imagePath }).countDocuments()
+    const blogUsage = await Blog.countDocuments({ image: normalizedPath })
 
     // Check if image is used in companies
-    const companyUsage = await Company.find({
+    const companyUsage = await Company.countDocuments({
       $or: [
-        { logo: imagePath },
-        { banner: imagePath },
-        { "carouselImages.url": imagePath },
-        { "newArrivals.image": imagePath },
-        { "shopByConcern.image": imagePath }
+        { logo: normalizedPath },
+        { banner: normalizedPath },
+        { "carouselImages.url": normalizedPath },
+        { "newArrivals.image": normalizedPath },
+        { "shopByConcern.image": normalizedPath }
       ]
-    }).countDocuments()
+    })
 
     const totalUsage = productUsage + blogUsage + companyUsage
 
@@ -81,12 +77,12 @@ export async function DELETE(request: NextRequest) {
     }
 
     // Delete the file
-    fs.unlinkSync(fullImagePath)
+    await fs.unlink(check.file)
 
     return NextResponse.json({
       success: true,
       message: "Image deleted successfully",
-      path: imagePath
+      path: normalizedPath
     })
 
   } catch (error) {
