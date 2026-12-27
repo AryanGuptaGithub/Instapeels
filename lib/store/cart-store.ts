@@ -22,8 +22,17 @@ export interface CartItem {
   selectedSize?: Size
 }
 
+/** A price the server says is current (409 from checkout) */
+export interface ServerPrice {
+  productId: string
+  selectedSize?: { size: string; unit?: string; quantity?: number }
+  price: number
+  discountPrice?: number
+}
+
 interface CartStore {
   items: CartItem[]
+  applyServerPrices: (prices: ServerPrice[]) => void
   addItem: (item: CartItem) => void
   removeItem: (productId: string, selectedSize?: Size) => void
   updateQuantity: (productId: string, quantity: number, selectedSize?: Size) => void
@@ -88,6 +97,33 @@ export const useCartStore = create<CartStore>()(
           items: state.items.map((i) =>
             matchItem(i, productId, selectedSize) ? { ...i, quantity } : i,
           ),
+        }))
+      },
+
+      applyServerPrices: (prices: ServerPrice[]) => {
+        set((state) => ({
+          items: state.items.map((item) => {
+            const match = prices.find(
+              (p) =>
+                p.productId === item.productId &&
+                (!p.selectedSize && !item.selectedSize
+                  ? true
+                  : !!p.selectedSize &&
+                    !!item.selectedSize &&
+                    p.selectedSize.size === item.selectedSize.size &&
+                    (p.selectedSize.unit === undefined || p.selectedSize.unit === item.selectedSize.unit) &&
+                    (p.selectedSize.quantity === undefined || p.selectedSize.quantity === item.selectedSize.quantity)),
+            )
+            if (!match) return item
+            return {
+              ...item,
+              price: match.price,
+              discountPrice: match.discountPrice,
+              selectedSize: item.selectedSize
+                ? { ...item.selectedSize, price: match.price, discountPrice: match.discountPrice }
+                : undefined,
+            }
+          }),
         }))
       },
 
