@@ -3,20 +3,30 @@ import { connectDB } from "@/lib/db"
 import { User } from "@/lib/models/user"
 import { sendOtpEmail } from "@/lib/EmailOtp"
 import { hash } from "bcryptjs"
+import { generateNumericOtp } from "@/lib/otp"
+import { RESET_CODE_TTL_MS } from "@/lib/password-reset"
+import { checkLimits, clientIp } from "@/lib/rate-limit"
 
-function generateOtp() {
-  return Math.floor(100000 + Math.random() * 900000).toString() // 6-digit OTP
-}
+const WINDOW_MS = 15 * 60 * 1000
 
 export async function POST(req: Request) {
   try {
-    const { email } = await req.json()
-    if (!email) {
+    const body = await req.json().catch(() => null)
+    const email = body?.email
+    if (!email || typeof email !== "string") {
       return NextResponse.json({ error: "Email is required" }, { status: 400 })
     }
 
-    const normalizedEmail = String(email).trim().toLowerCase()
-    // console.log("[FORGOT_PASSWORD] Generating OTP for:", normalizedEmail)
+    const normalizedEmail = email.trim().toLowerCase()
+
+    // At most 3 codes per email and 10 requests per IP every 15 minutes
+    const ip = clientIp(req)
+    const limited = await checkLimits([
+      { key: ip && `reset-request:ip:${ip}`, limit: 10, windowMs: WINDOW_MS },
+      { key: `reset-request:email:${normalizedEmail}`, limit: 3, windowMs: WINDOW_MS },
+    ])
+    if (limited) return limited
+
     await connectDB()
 
     const user = await User.findOne({ email: normalizedEmail })
@@ -24,32 +34,18 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "No account found with that email" }, { status: 404 })
     }
 
-    // Generate OTP and expiry
-    const otp = generateOtp()
-    // console.log("[FORGOT_PASSWORD] Generated OTP:", otp)
+    // A new code replaces the old one and starts a new count of wrong attempts
+    const otp = generateNumericOtp(6)
     const otpHash = await hash(otp, 12)
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000) // 10 min expiry
+    await User.updateOne(
+      { _id: user._id },
+      { $set: { resetOtpHash: otpHash, resetOtpExpires: new Date(Date.now() + RESET_CODE_TTL_MS), resetOtpAttempts: 0 } },
+    )
 
-    // Store hashed OTP in DB
-    user.resetOtpHash = otpHash
-    user.resetOtpExpires = expiresAt
-    user.markModified('resetOtpHash')
-    user.markModified('resetOtpExpires')
-    const savedUser = await user.save()
-    // console.log("[FORGOT_PASSWORD] OTP hash stored for:", normalizedEmail)
-    // console.log("[FORGOT_PASSWORD] Saved user data:", {
-    //   email: savedUser.email,
-    //   hasHash: !!savedUser.resetOtpHash,
-    //   hasExpiry: !!savedUser.resetOtpExpires
-    // })
-
-    // Send email
     await sendOtpEmail(user.email, user.name, otp)
-    // console.log("[FORGOT_PASSWORD] OTP email sent to:", user.email)
 
     return NextResponse.json({ message: "OTP sent successfully" })
   } catch (err) {
-    // console.error("[FORGOT_PASSWORD]", err)
     return NextResponse.json({ error: "Something went wrong" }, { status: 500 })
   }
 }

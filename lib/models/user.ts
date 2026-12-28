@@ -42,6 +42,8 @@ const userSchema = new mongoose.Schema(
     // ✅ NEW FIELDS for Forgot Password OTP system
     resetOtpHash: { type: String },
     resetOtpExpires: { type: Date },
+    // Wrong reset codes entered for the current code (lib/password-reset.ts)
+    resetOtpAttempts: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

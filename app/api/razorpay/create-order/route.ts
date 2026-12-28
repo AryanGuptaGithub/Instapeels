@@ -13,6 +13,7 @@ import {
   toOrderItem,
 } from "@/lib/checkout-quote"
 import { getRazorpay } from "@/lib/razorpay"
+import { getEnabledPaymentMethods } from "@/lib/payment-methods"
 
 // Starts a Razorpay payment. The amount is worked out here from the database;
 // what it is for (items, total, address, user) is saved so verify-payment can
@@ -27,6 +28,15 @@ export async function POST(request: NextRequest) {
     const body = await request.json().catch(() => null)
     if (!body || typeof body !== "object") {
       return NextResponse.json({ error: "Invalid request" }, { status: 400 })
+    }
+
+    // Refused when online payment is switched off in admin. (verify-payment
+    // never refuses: by then the customer has paid.)
+    if (!(await getEnabledPaymentMethods()).enableRazorpay) {
+      return NextResponse.json(
+        { error: "Online payment is not available right now. Please choose another payment method.", code: "method_disabled" },
+        { status: 400 }
+      )
     }
 
     await connectDB()

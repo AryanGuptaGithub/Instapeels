@@ -4,6 +4,7 @@ import { User } from "@/lib/models/user"
 import { getServerSession } from "next-auth"
 import { type NextRequest, NextResponse } from "next/server"
 import { sendEmail, getOrderStatusUpdateEmail } from "@/lib/email"
+import { requireAdmin } from "@/lib/require-admin"
 
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
@@ -43,17 +44,10 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
   try {
     const { id } = await context.params // ✅ await params
 
-    const session = await getServerSession()
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
-
-    await connectDB()
-
-    const user = await User.findOne({ email: session.user.email })
-    if (!user || user.role !== "admin") {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
-    }
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin()
+    if (!admin.ok) return admin.response
+    const user = admin.user
 
     const body = await request.json()
     const { orderStatus, paymentStatus } = body

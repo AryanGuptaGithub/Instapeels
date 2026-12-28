@@ -82,8 +82,8 @@ export default function CheckoutPage() {
     // Fetch payment settings and user profile
     const fetchData = async () => {
       try {
-        // Fetch payment settings
-        const settingsRes = await fetch("/api/admin/payment-settings")
+        // Which payment methods are on (public, read-only)
+        const settingsRes = await fetch("/api/payment-settings", { cache: "no-store" })
         if (settingsRes.ok) {
           const data = await settingsRes.json()
           setPaymentSettings(data)

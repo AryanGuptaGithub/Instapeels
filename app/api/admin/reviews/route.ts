@@ -4,6 +4,7 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { connectDB } from "@/lib/db"
 import { Review } from "@/lib/models/review"
+import { requireAdmin } from "@/lib/require-admin"
 
 function buildSummary(reviews: any[]) {
   if (!reviews.length) {
@@ -38,12 +39,9 @@ function buildSummary(reviews: any[]) {
 
 export async function GET(request: NextRequest) {
   try {
-    const session = await getServerSession(authOptions)
-    
-    //  SECURITY CHECK: Only admins can access reviews
-    if (!session?.user || session.user.role !== "admin") {
-      return NextResponse.json({ error: "Access denied. Admin privileges required." }, { status: 403 })
-    }
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin()
+    if (!admin.ok) return admin.response
 
     await connectDB()
 

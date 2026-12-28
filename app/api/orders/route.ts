@@ -13,6 +13,7 @@ import {
 } from "@/lib/checkout-quote";
 import { createOrderWithNumber } from "@/lib/order-number";
 import { sendNewOrderEmails } from "@/lib/order-emails";
+import { getEnabledPaymentMethods } from "@/lib/payment-methods";
 
 export async function POST(request: NextRequest) {
   try {
@@ -32,6 +33,14 @@ export async function POST(request: NextRequest) {
     const paymentMethod = body.paymentMethod ?? "cod";
     if (paymentMethod !== "cod") {
       return NextResponse.json({ error: "Unsupported payment method" }, { status: 400 });
+    }
+
+    // Refused when COD is switched off in admin
+    if (!(await getEnabledPaymentMethods()).enableCOD) {
+      return NextResponse.json(
+        { error: "Cash on Delivery is not available right now. Please choose another payment method.", code: "method_disabled" },
+        { status: 400 }
+      );
     }
 
     await connectDB();

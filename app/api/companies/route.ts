@@ -3,6 +3,7 @@ import { Company } from "@/lib/models/company";
 import { type NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { requireAdmin } from "@/lib/require-admin";
 
 export async function GET(request: NextRequest) {
   try {
@@ -26,12 +27,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: Request) {
   try {
-    const session = await getServerSession(authOptions);
-
-    // ⚠️ SECURITY CHECK: Only admins can create companies
-    if (!session?.user || session.user.role !== "admin") {
-      return NextResponse.json({ error: "Access denied. Admin privileges required." }, { status: 403 });
-    }
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin();
+    if (!admin.ok) return admin.response;
 
     await connectDB();
 
