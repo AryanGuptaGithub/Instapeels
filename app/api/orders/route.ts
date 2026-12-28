@@ -3,7 +3,17 @@ import { Order } from "@/lib/models/order";
 import { User } from "@/lib/models/user";
 import { getServerSession } from "next-auth";
 import { type NextRequest, NextResponse } from "next/server";
-import { sendEmail, getOrderConfirmationEmail, getAdminOrderNotificationEmail } from "@/lib/email";
+import {
+  CheckoutError,
+  buildCheckoutQuote,
+  matchesExpectedTotal,
+  parseShippingAddress,
+  priceChangedBody,
+  toOrderItem,
+} from "@/lib/checkout-quote";
+import { createOrderWithNumber } from "@/lib/order-number";
+import { sendNewOrderEmails } from "@/lib/order-emails";
+import { getEnabledPaymentMethods } from "@/lib/payment-methods";
 
 export async function POST(request: NextRequest) {
   try {
@@ -13,8 +23,25 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const body = await request.json();
-    const { items, shippingAddress, totalAmount, paymentMethod } = body;
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== "object") {
+      return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+    }
+
+    // This endpoint places COD orders only. Razorpay orders are created by
+    // /api/razorpay/verify-payment once the payment is checked.
+    const paymentMethod = body.paymentMethod ?? "cod";
+    if (paymentMethod !== "cod") {
+      return NextResponse.json({ error: "Unsupported payment method" }, { status: 400 });
+    }
+
+    // Refused when COD is switched off in admin
+    if (!(await getEnabledPaymentMethods()).enableCOD) {
+      return NextResponse.json(
+        { error: "Cash on Delivery is not available right now. Please choose another payment method.", code: "method_disabled" },
+        { status: 400 }
+      );
+    }
 
     await connectDB();
 
@@ -24,90 +51,36 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    const orderNumber = `ORD-${Date.now()}`;
+    let shippingAddress;
+    let quote;
+    try {
+      shippingAddress = parseShippingAddress(body.shippingAddress);
+      quote = await buildCheckoutQuote(body.items);
+    } catch (error) {
+      if (error instanceof CheckoutError) {
+        return NextResponse.json({ error: error.message, code: error.code }, { status: 400 });
+      }
+      throw error;
+    }
 
-    // Map form fields to database schema
-    const mappedAddress = {
-      name: shippingAddress.name,
-      phone: shippingAddress.phone,
-      street: shippingAddress.street,
-      address: shippingAddress.street, // Map street to address
-      city: shippingAddress.city,
-      state: shippingAddress.state,
-      zipCode: shippingAddress.zipCode,
-      pincode: shippingAddress.zipCode, // Map zipCode to pincode
-      country: shippingAddress.country,
-    };
+    // The total the customer saw must be the one we charge; otherwise show
+    // them the new prices and let them place the order again.
+    // (`totalAmount` is what pages loaded before this change send.)
+    if (!matchesExpectedTotal(quote, body.expectedTotal ?? body.totalAmount)) {
+      return NextResponse.json(priceChangedBody(quote), { status: 409 });
+    }
 
-    const order = await Order.create({
-      orderNumber,
+    const order = await createOrderWithNumber({
       user: user._id,
-      items,
-      totalAmount,
-      shippingAddress: mappedAddress,
-      paymentMethod: paymentMethod || "cod",
+      items: quote.lines.map(toOrderItem),
+      totalAmount: quote.total,
+      shippingAddress,
+      paymentMethod: "cod",
       paymentStatus: "pending",
-      orderStatus: paymentMethod === "razorpay" ? "pending" : "pending",
+      orderStatus: "pending",
     });
 
-    //  IMPORTANT: Only send emails for COD orders immediately
-    // For Razorpay: emails are sent by /api/razorpay/verify-payment after payment verification
-    if (paymentMethod !== "razorpay") {
-      try {
-        const populatedOrder = await Order.findById(order._id)
-          .populate("items.product")
-          .lean();
-
-        if (populatedOrder) {
-          const itemsData = populatedOrder.items.map((item: any) => ({
-            name: item.product?.name || "Product",
-            quantity: item.quantity,
-            price: item.price,
-            selectedSize: item.selectedSize,
-          }));
-
-          const orderDate = new Date(order.createdAt).toLocaleDateString('en-IN', { year: 'numeric', month: 'long', day: 'numeric' });
-
-          // Send confirmation email to customer
-          const confirmationEmailHtml = getOrderConfirmationEmail({
-            orderId: order.orderNumber,
-            customerName: user.name,
-            items: itemsData,
-            total: order.totalAmount,
-            orderDate: orderDate,
-          });
-
-          await sendEmail({
-            to: user.email,
-            subject: `Order Received - ${order.orderNumber}`,
-            html: confirmationEmailHtml,
-          });
-
-          // Send admin notification email
-          const adminEmailHtml = getAdminOrderNotificationEmail({
-            customerName: user.name,
-            customerEmail: user.email,
-            customerPhone: user.phone || "N/A",
-            orderId: order.orderNumber,
-            items: itemsData,
-            totalAmount: order.totalAmount,
-            paymentStatus: order.paymentStatus,
-            paymentMethod: order.paymentMethod,
-            shippingAddress: mappedAddress,
-            orderDate: orderDate,
-          });
-
-          await sendEmail({
-            to: process.env.GMAIL_EMAIL || "instapeels@gmail.com",
-            subject: `🚨 NEW ORDER - ${order.orderNumber}`,
-            html: adminEmailHtml,
-          });
-        }
-      } catch (emailError) {
-        console.error("Failed to send order emails:", emailError);
-        // Don't fail the order creation if email fails
-      }
-    }
+    await sendNewOrderEmails({ orderId: order._id, user, shippingAddress, kind: "received" });
 
     return NextResponse.json(
       {

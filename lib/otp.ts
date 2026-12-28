@@ -1,11 +1,10 @@
 import crypto from "crypto";
 
+/** A numeric code from a cryptographically secure source. */
 export function generateNumericOtp(length = 6) {
-  const digits = "0123456789";
   let result = "";
   for (let i = 0; i < length; i++) {
-    const idx = Math.floor(Math.random() * digits.length);
-    result += digits[idx];
+    result += crypto.randomInt(0, 10).toString();
   }
   return result;
 }

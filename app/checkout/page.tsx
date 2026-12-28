@@ -55,7 +55,9 @@ function FullPageLoader({ message = "Processing your request..." }: { message?: 
 export default function CheckoutPage() {
   const router = useRouter()
   const { data: session, status } = useSession()
-  const { items, getTotalPrice, clearCart } = useCartStore()
+  const { items, getTotalPrice, clearCart, applyServerPrices } = useCartStore()
+  // A message from the server the customer must see (new prices, unavailable item)
+  const [notice, setNotice] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [orderId, setOrderId] = useState("")
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings | null>(null)
@@ -80,8 +82,8 @@ export default function CheckoutPage() {
     // Fetch payment settings and user profile
     const fetchData = async () => {
       try {
-        // Fetch payment settings
-        const settingsRes = await fetch("/api/admin/payment-settings")
+        // Which payment methods are on (public, read-only)
+        const settingsRes = await fetch("/api/payment-settings", { cache: "no-store" })
         if (settingsRes.ok) {
           const data = await settingsRes.json()
           setPaymentSettings(data)
@@ -123,33 +125,57 @@ export default function CheckoutPage() {
     }
   }, [])
 
+  // Only what the customer chose is sent; the server works out every price
+  const checkoutItems = () =>
+    items.map((item) => ({
+      productId: item.productId,
+      quantity: item.quantity,
+      selectedSize: item.selectedSize
+        ? {
+            size: item.selectedSize.size,
+            unit: item.selectedSize.unit,
+            quantity: item.selectedSize.quantity,
+            sku: item.selectedSize.sku,
+          }
+        : undefined,
+    }))
+
+  // Shows why the order was not placed. A price change also updates the cart,
+  // so the summary shows the new total before the customer tries again.
+  const showProblem = (data: any) => {
+    if (data?.code === "price_changed" && Array.isArray(data.lines)) {
+      applyServerPrices(data.lines)
+    }
+    setNotice(data?.error || "Checkout failed. Please try again.")
+    window.scrollTo({ top: 0, behavior: "smooth" })
+  }
+
   const handleCheckout = async (shippingAddress: any, paymentMethod: string) => {
     setIsLoading(true)
+    setNotice(null)
 
     try {
+      const expectedTotal = getTotalPrice()
+
       // Handle COD payment - Create order immediately
       if (paymentMethod === "cod") {
         const orderResponse = await fetch("/api/orders", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            items: items.map((item) => ({
-              product: item.productId,
-              quantity: item.quantity,
-              price: item.discountPrice || item.price,
-              selectedSize: item.selectedSize,
-            })),
+            items: checkoutItems(),
             shippingAddress,
-            totalAmount: getTotalPrice(),
+            expectedTotal,
             paymentMethod: "cod",
-            paymentStatus: "pending", // COD is pending until payment at delivery
           }),
         })
 
-        const orderData = await orderResponse.json()
+        const orderData = await orderResponse.json().catch(() => null)
 
         if (!orderResponse.ok) {
-          throw new Error(orderData.error)
+          showProblem(orderData)
+          setIsLoading(false)
+          return
         }
 
         clearCart()
@@ -160,19 +186,23 @@ export default function CheckoutPage() {
 
       // Handle Razorpay payment - DO NOT CREATE ORDER YET
       if (paymentMethod === "razorpay") {
-        // Step 1: Create Razorpay order only (not DB order)
+        // Step 1: Create the Razorpay order; the server prices the cart
         const razorpayResponse = await fetch("/api/razorpay/create-order", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            amount: getTotalPrice(),
+            items: checkoutItems(),
+            shippingAddress,
+            expectedTotal,
           }),
         })
 
-        const razorpayOrder = await razorpayResponse.json()
+        const razorpayOrder = await razorpayResponse.json().catch(() => null)
 
         if (!razorpayResponse.ok) {
-          throw new Error(razorpayOrder.error || "Failed to create Razorpay order")
+          showProblem(razorpayOrder)
+          setIsLoading(false)
+          return
         }
 
         // Step 2: Open Razorpay checkout
@@ -185,7 +215,7 @@ export default function CheckoutPage() {
           description: "Premium Skincare Products",
           handler: async (response: any) => {
             try {
-              // Step 3: Verify payment and create order AFTER successful payment
+              // Step 3: Verify payment; the server creates the order from what it saved in step 1
               const verifyResponse = await fetch("/api/razorpay/verify-payment", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -193,15 +223,6 @@ export default function CheckoutPage() {
                   razorpayOrderId: response.razorpay_order_id,
                   razorpayPaymentId: response.razorpay_payment_id,
                   razorpaySignature: response.razorpay_signature,
-                  // Pass order details to create order after payment verification
-                  items: items.map((item) => ({
-                    product: item.productId,
-                    quantity: item.quantity,
-                    price: item.discountPrice || item.price,
-                    selectedSize: item.selectedSize,
-                  })),
-                  shippingAddress,
-                  totalAmount: getTotalPrice(),
                 }),
               })
 
@@ -213,7 +234,7 @@ export default function CheckoutPage() {
                 router.push(`/order-success/${verifyData.orderId}`)
               } else {
                 setIsLoading(false)
-                alert("Payment verification failed. Please contact support.")
+                alert(verifyData?.error || "Payment verification failed. Please contact support.")
               }
             } catch (error) {
               console.error("Payment verification error:", error)
@@ -274,6 +295,15 @@ export default function CheckoutPage() {
 
       <div className="max-w-7xl mx-auto px-4 py-8">
         <h1 className="text-3xl font-bold text-foreground mb-8">Checkout</h1>
+
+        {notice && (
+          <div
+            role="alert"
+            className="mb-6 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"
+          >
+            {notice}
+          </div>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Checkout Form */}

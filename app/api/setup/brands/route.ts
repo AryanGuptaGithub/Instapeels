@@ -1,9 +1,14 @@
 import { connectDB } from "@/lib/db";
 import { Company } from "@/lib/models/company";
 import { NextResponse } from "next/server";
+import { requireAdmin } from "@/lib/require-admin";
 
 export async function POST() {
   try {
+    // Seeding writes catalogue data: admins only
+    const admin = await requireAdmin();
+    if (!admin.ok) return admin.response;
+
     await connectDB();
 
     const brands = [

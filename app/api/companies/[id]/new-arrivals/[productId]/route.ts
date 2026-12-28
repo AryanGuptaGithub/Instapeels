@@ -6,6 +6,7 @@ import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import mongoose from "mongoose";
 import fs from "fs/promises";
 import path from "path";
+import { requireAdmin } from "@/lib/require-admin";
 
 // PUT - Update New Arrival item (title, image, description)
 export async function PUT(
@@ -13,11 +14,9 @@ export async function PUT(
   { params }: { params: Promise<{ id: string; productId: string }> }
 ) {
   try {
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user || session.user.role !== "admin") {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin();
+    if (!admin.ok) return admin.response;
 
     await connectDB();
 
@@ -95,11 +94,9 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string; productId: string }> }
 ) {
   try {
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user || session.user.role !== "admin") {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin();
+    if (!admin.ok) return admin.response;
 
     await connectDB();
 

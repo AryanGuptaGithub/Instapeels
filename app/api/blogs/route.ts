@@ -3,6 +3,7 @@ import { Blog } from "@/lib/models/blog"
 import { User } from "@/lib/models/user"
 import { getServerSession } from "next-auth"
 import { type NextRequest, NextResponse } from "next/server"
+import { requireAdmin } from "@/lib/require-admin"
 
 export async function GET(request: NextRequest) {
   try {
@@ -40,19 +41,10 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: Request) {
   try {
-    const session = await getServerSession()
-
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
-
-    await connectDB()
-
-    const user = await User.findOne({ email: session.user.email })
-
-    if (!user || user.role !== "admin") {
-      return NextResponse.json({ error: "Access denied" }, { status: 403 })
-    }
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin()
+    if (!admin.ok) return admin.response
+    const user = admin.user
 
     const body = await request.json()
     

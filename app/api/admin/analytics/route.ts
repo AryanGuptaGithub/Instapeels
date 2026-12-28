@@ -9,6 +9,7 @@ import "@/lib/models/category"
 import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { getServerSession } from "next-auth"
 import { type NextRequest, NextResponse } from "next/server"
+import { requireAdmin } from "@/lib/require-admin"
 
 const rangePresets: Record<string, number> = {
   "7d": 7,
@@ -63,19 +64,10 @@ function monthKey(date: Date) {
 
 export async function GET(request: NextRequest) {
   try {
-    const session = await getServerSession(authOptions)
-
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
-
-    await connectDB()
-
-    const user = await User.findOne({ email: session.user.email })
-
-    if (!user || user.role !== "admin") {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
-    }
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin()
+    if (!admin.ok) return admin.response
+    const user = admin.user
 
     const { searchParams } = new URL(request.url)
     const { startDate, endDate, previousStart, previousEnd } = parseDateRange(

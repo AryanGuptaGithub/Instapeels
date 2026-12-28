@@ -3,15 +3,13 @@ import { Company } from "@/lib/models/company";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { requireAdmin } from "@/lib/require-admin";
 
 export async function POST(request: Request) {
   try {
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user || session.user.role !== "admin") {
-      console.warn("Unauthorized reorder attempt - no admin session");
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin();
+    if (!admin.ok) return admin.response;
 
     await connectDB();
 

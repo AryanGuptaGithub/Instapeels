@@ -5,6 +5,7 @@ import { connectDB } from "@/lib/db"
 import { Product } from "@/lib/models/product"
 import { Blog } from "@/lib/models/blog"
 import { Company } from "@/lib/models/company"
+import { requireAdmin } from "@/lib/require-admin"
 
 const PUBLIC_DIR = path.join(process.cwd(), "public")
 const IMAGE_FOLDERS = ["arrivals", "blogs", "carousel", "shop-by-concern", "uploads"]
@@ -161,6 +162,10 @@ async function checkImageUsage(images: ImageFile[]): Promise<ImageFile[]> {
 
 export async function GET(request: NextRequest) {
   try {
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin()
+    if (!admin.ok) return admin.response
+
     // Get all image files
     const images = getAllImageFiles()
 

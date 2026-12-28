@@ -4,6 +4,7 @@ import { getServerSession } from "next-auth"
 import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { connectDB } from "@/lib/db"
 import { Review } from "@/lib/models/review"
+import { requireAdmin } from "@/lib/require-admin"
 
 function mapReview(review: any) {
   return {
@@ -30,12 +31,9 @@ function mapReview(review: any) {
 
 export async function POST(request: NextRequest, { params }: { params: { id: string } }) {
   try {
-    const session = await getServerSession(authOptions)
-    
-    //  SECURITY CHECK: Only admins can reply to reviews
-    if (!session?.user || session.user.role !== "admin") {
-      return NextResponse.json({ error: "Access denied. Admin privileges required." }, { status: 403 })
-    }
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin()
+    if (!admin.ok) return admin.response
 
     const reviewId = params.id
     if (!mongoose.Types.ObjectId.isValid(reviewId)) {
@@ -56,8 +54,8 @@ export async function POST(request: NextRequest, { params }: { params: { id: str
         reply: {
           message,
           repliedAt: new Date(),
-          repliedBy: session.user.id,
-          repliedByName: session.user.name || "Admin",
+          repliedBy: admin.user._id,
+          repliedByName: admin.user.name || "Admin",
         },
       },
       { new: true },

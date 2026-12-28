@@ -68,5 +68,16 @@ const orderSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// One Razorpay payment, and one Razorpay order, can create only one order.
+// Partial, so COD orders (no Razorpay ids) are not affected.
+orderSchema.index(
+  { razorpayPaymentId: 1 },
+  { unique: true, partialFilterExpression: { razorpayPaymentId: { $type: "string" } }, name: "uniq_razorpayPaymentId" }
+);
+orderSchema.index(
+  { razorpayOrderId: 1 },
+  { unique: true, partialFilterExpression: { razorpayOrderId: { $type: "string" } }, name: "uniq_razorpayOrderId" }
+);
+
 export const Order =
   mongoose.models.Order || mongoose.model("Order", orderSchema);

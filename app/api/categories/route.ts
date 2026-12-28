@@ -4,6 +4,7 @@ import { Company } from "@/lib/models/company";
 import { User } from "@/lib/models/user";
 import { NextResponse, type NextRequest } from "next/server";
 import { getServerSession } from "next-auth";
+import { requireAdmin } from "@/lib/require-admin";
 
 export async function GET(request: NextRequest) {
   try {
@@ -60,20 +61,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: Request) {
   try {
-    const session = await getServerSession();
-
-    //  SECURITY CHECK: Only admins can create categories
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    await connectDB();
-
-    const user = await User.findOne({ email: session.user.email });
-
-    if (!user || user.role !== "admin") {
-      return NextResponse.json({ error: "Access denied. Admin privileges required." }, { status: 403 });
-    }
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin();
+    if (!admin.ok) return admin.response;
 
     const body = await request.json();
     const { name, slug, description, image, company, parent, isActive } = body;

@@ -3,6 +3,7 @@ import { Product } from "@/lib/models/product";
 import { type NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { requireAdmin } from "@/lib/require-admin";
 
 export const dynamic = "force-dynamic";
 
@@ -55,14 +56,9 @@ export async function PUT(
 ) {
   try {
     const { id } = await context.params; //  await params
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user || session.user.role !== "admin") {
-      return NextResponse.json(
-        { error: "Access denied. Admin privileges required." },
-        { status: 403 }
-      );
-    }
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin();
+    if (!admin.ok) return admin.response;
 
     await connectDB();
 
@@ -141,14 +137,9 @@ export async function DELETE(
 ) {
   try {
     const { id } = await context.params; //  await params
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user || session.user.role !== "admin") {
-      return NextResponse.json(
-        { error: "Access denied. Admin privileges required." },
-        { status: 403 }
-      );
-    }
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin();
+    if (!admin.ok) return admin.response;
 
     await connectDB();
 

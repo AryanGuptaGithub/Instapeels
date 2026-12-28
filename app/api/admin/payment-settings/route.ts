@@ -3,23 +3,13 @@ import { getServerSession } from "next-auth";
 import { PaymentSettings } from "@/lib/models/payment-settings";
 import { connectDB } from "@/lib/db";
 import { User } from "@/lib/models/user";
+import { requireAdmin } from "@/lib/require-admin";
 
 export async function GET(request: NextRequest) {
   try {
-    const session = await getServerSession();
-
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    await connectDB();
-
-    const user = await User.findOne({ email: session.user.email });
-
-    //  SECURITY CHECK: Only admins can access payment settings
-    if (!user || user.role !== "admin") {
-      return NextResponse.json({ error: "Access denied. Admin privileges required." }, { status: 403 });
-    }
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin();
+    if (!admin.ok) return admin.response;
 
     let settings = await PaymentSettings.findOne();
 
@@ -44,20 +34,9 @@ export async function GET(request: NextRequest) {
 
 export async function PUT(request: NextRequest) {
   try {
-    const session = await getServerSession();
-
-    if (!session?.user?.email) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    await connectDB();
-
-    const user = await User.findOne({ email: session.user.email });
-
-    // ⚠️ SECURITY CHECK: Only admins can update payment settings
-    if (!user || user.role !== "admin") {
-      return NextResponse.json({ error: "Access denied. Admin privileges required." }, { status: 403 });
-    }
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin();
+    if (!admin.ok) return admin.response;
 
     const { enableCOD, enableRazorpay, minCODAmount, maxCODAmount } =
       await request.json();

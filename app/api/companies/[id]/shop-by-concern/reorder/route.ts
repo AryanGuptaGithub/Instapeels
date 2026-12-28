@@ -3,6 +3,7 @@ import { Company } from "@/lib/models/company";
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
+import { requireAdmin } from "@/lib/require-admin";
 
 type ParamType = { params: Promise<{ id: string }> };
 
@@ -12,11 +13,9 @@ type ReorderPayload = {
 
 export async function PUT(request: Request, { params }: ParamType) {
   try {
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user || session.user.role !== "admin") {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin();
+    if (!admin.ok) return admin.response;
 
     await connectDB();
 

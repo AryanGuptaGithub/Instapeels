@@ -1,63 +1,51 @@
 import { NextResponse } from "next/server"
 import { connectDB } from "@/lib/db"
 import { User } from "@/lib/models/user"
-import { compare } from "bcryptjs"
 import { hashPassword } from "@/lib/auth"
+import { checkResetCode } from "@/lib/password-reset"
+import { checkLimits, clientIp } from "@/lib/rate-limit"
 
 export async function POST(req: Request) {
   try {
-    const { email, otp, newPassword } = await req.json()
+    const body = await req.json().catch(() => null)
+    const { email, otp, newPassword } = body ?? {}
 
-    if (!email || !otp || !newPassword) {
+    if (!email || typeof email !== "string" || !otp || !newPassword) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 })
     }
+    // Same rule as registration
+    if (typeof newPassword !== "string" || newPassword.length < 6 || newPassword.length > 128) {
+      return NextResponse.json({ error: "Password must be at least 6 characters" }, { status: 400 })
+    }
 
-    const normalizedEmail = String(email).trim().toLowerCase()
-    // console.log("[RESET_PASSWORD] Resetting password for:", normalizedEmail)
+    // Shared with verify-reset-otp: 30 code checks per IP every 15 minutes
+    const limited = await checkLimits([
+      { key: clientIp(req) && `reset-verify:ip:${clientIp(req)}`, limit: 30, windowMs: 15 * 60 * 1000 },
+    ])
+    if (limited) return limited
 
     await connectDB()
-    const user = await User.findOne({ email: normalizedEmail })
-    
-    if (!user) {
-      // console.log("[RESET_PASSWORD] User not found")
-      return NextResponse.json({ error: "Invalid or expired OTP" }, { status: 400 })
+
+    // Counts against the same 5 wrong codes as verify-reset-otp
+    const result = await checkResetCode(email.trim().toLowerCase(), otp)
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error, code: result.code }, { status: 400 })
     }
 
-    if (!user.resetOtpHash || !user.resetOtpExpires) {
-      // console.log("[RESET_PASSWORD] No OTP hash or expiry stored")
-      return NextResponse.json({ error: "Invalid or expired OTP" }, { status: 400 })
+    // Set the password and use up the code in one step; a code works only once
+    const updated = await User.updateOne(
+      { _id: result.user._id, resetOtpHash: result.user.resetOtpHash },
+      {
+        $set: { password: await hashPassword(newPassword), resetOtpAttempts: 0 },
+        $unset: { resetOtpHash: 1, resetOtpExpires: 1 },
+      },
+    )
+    if (updated.modifiedCount !== 1) {
+      return NextResponse.json({ error: "Invalid or expired code. Please request a new one." }, { status: 400 })
     }
-
-    if (new Date() > user.resetOtpExpires) {
-      // console.log("[RESET_PASSWORD] OTP expired")
-      return NextResponse.json({ error: "OTP expired" }, { status: 400 })
-    }
-
-    const cleanOtp = String(otp).trim()
-    // console.log("[RESET_PASSWORD] Verifying OTP...")
-    const isValid = await compare(cleanOtp, user.resetOtpHash)
-    // console.log("[RESET_PASSWORD] OTP valid:", isValid)
-    
-    if (!isValid) {
-      return NextResponse.json({ error: "Incorrect OTP" }, { status: 400 })
-    }
-
-    // Hash and update password
-    user.password = await hashPassword(newPassword)
-
-    // Clear OTP fields
-    user.resetOtpHash = undefined
-    user.resetOtpExpires = undefined
-    user.markModified('password')
-    user.markModified('resetOtpHash')
-    user.markModified('resetOtpExpires')
-
-    await user.save()
-    // console.log("[RESET_PASSWORD] Password reset successfully for:", normalizedEmail)
 
     return NextResponse.json({ message: "Password reset successfully" })
   } catch (err) {
-    // console.error("[RESET_PASSWORD]", err)
     return NextResponse.json({ error: "Something went wrong" }, { status: 500 })
   }
 }

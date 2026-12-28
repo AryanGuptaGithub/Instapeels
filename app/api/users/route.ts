@@ -3,15 +3,13 @@ import { User } from "@/lib/models/user"
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { NextResponse } from "next/server"
+import { requireAdmin } from "@/lib/require-admin"
 
 export async function GET(request: Request) {
   try {
-    const session = await getServerSession(authOptions)
-
-    //  SECURITY CHECK: Only admins can fetch users list
-    if (!session?.user || session.user.role !== "admin") {
-      return NextResponse.json({ error: "Access denied. Admin privileges required." }, { status: 403 })
-    }
+    // Admins only; the role is checked in the database
+    const admin = await requireAdmin()
+    if (!admin.ok) return admin.response
 
     await connectDB()
 
